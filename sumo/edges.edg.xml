@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<edges>
+
+    <!-- ================================================== -->
+    <!-- NORTH APPROACH -->
+    <!-- ================================================== -->
+
+    <edge
+        id="N_in"
+        from="N"
+        to="J1"
+        numLanes="3"
+        speed="13.89"
+        priority="3"/>
+
+
+    <!-- NORTH EXIT -->
+    <edge
+        id="N_out"
+        from="J1"
+        to="N_out"
+        numLanes="3"
+        speed="13.89"
+        priority="3"/>
+
+
+    <!-- ================================================== -->
+    <!-- SOUTH APPROACH -->
+    <!-- ================================================== -->
+
+    <edge
+        id="S_in"
+        from="S"
+        to="J1"
+        numLanes="3"
+        speed="13.89"
+        priority="3"/>
+
+
+    <!-- SOUTH EXIT -->
+    <edge
+        id="S_out"
+        from="J1"
+        to="S_out"
+        numLanes="3"
+        speed="13.89"
+        priority="3"/>
+
+
+    <!-- ================================================== -->
+    <!-- EAST APPROACH -->
+    <!-- ================================================== -->
+
+    <edge
+        id="E_in"
+        from="E"
+        to="J1"
+        numLanes="3"
+        speed="13.89"
+        priority="3"/>
+
+
+    <!-- EAST EXIT -->
+    <edge
+        id="E_out"
+        from="J1"
+        to="E_out"
+        numLanes="3"
+        speed="13.89"
+        priority="3"/>
+
+
+    <!-- ================================================== -->
+    <!-- WEST APPROACH -->
+    <!-- ================================================== -->
+
+    <edge
+        id="W_in"
+        from="W"
+        to="J1"
+        numLanes="3"
+        speed="13.89"
+        priority="3"/>
+
+
+    <!-- WEST EXIT -->
+    <edge
+        id="W_out"
+        from="J1"
+        to="W_out"
+        numLanes="3"
+        speed="13.89"
+        priority="3"/>
+
+</edges>

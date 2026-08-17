@@ -1,0 +1,44 @@
+{
+    "timestamp": "2026-08-17T19:24:28.122370",
+    "image": "traffic_img8.png",
+    "total_vehicles": 0,
+    "vehicle_types": {
+        "car": 0,
+        "motorcycle": 0,
+        "bus": 0,
+        "truck": 0
+    },
+    "directions": {
+        "NORTH": 0,
+        "SOUTH": 0,
+        "EAST": 0,
+        "WEST": 0
+    },
+    "direction_vehicle_types": {
+        "NORTH": {
+            "car": 0,
+            "motorcycle": 0,
+            "bus": 0,
+            "truck": 0
+        },
+        "SOUTH": {
+            "car": 0,
+            "motorcycle": 0,
+            "bus": 0,
+            "truck": 0
+        },
+        "EAST": {
+            "car": 0,
+            "motorcycle": 0,
+            "bus": 0,
+            "truck": 0
+        },
+        "WEST": {
+            "car": 0,
+            "motorcycle": 0,
+            "bus": 0,
+            "truck": 0
+        }
+    },
+    "detections": []
+}

@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<viewsettings>
+
+
+    <!-- ===================================================== -->
+    <!-- STANDARD VIEW -->
+    <!-- ===================================================== -->
+
+    <scheme name="standard">
+
+
+        <!-- ================================================= -->
+        <!-- VEHICLES -->
+        <!-- ================================================= -->
+
+        <vehicles
+
+            vehicleMode="0"
+
+            vehicleQuality="2"
+
+            vehicle_minSize="1.0"
+
+            vehicle_exaggeration="1.5"
+
+            vehicle_constantSize="1"
+
+            vehicle_constantSizeSelected="1"
+
+            showBlinker="1"
+
+            vehicleName_show="0"
+
+            vehicleValue_show="0"
+
+            vehicleScaleValue_show="0"
+
+            vehicleText_show="0">
+
+
+            <!-- ============================================= -->
+            <!-- COLOR BY VEHICLE TYPE -->
+            <!-- ============================================= -->
+
+            <colorScheme
+                name="given/assigned type color">
+
+                <entry
+                    color="yellow"/>
+
+            </colorScheme>
+
+
+        </vehicles>
+
+
+    </scheme>
+
+
+    <!-- ===================================================== -->
+    <!-- VIEWPORT -->
+    <!-- ===================================================== -->
+
+    <viewport
+        x="0"
+        y="0"
+        zoom="1"
+        angle="0"/>
+
+
+    <!-- ===================================================== -->
+    <!-- SIMULATION DELAY -->
+    <!-- ===================================================== -->
+
+    <delay
+        value="150"/>
+
+
+</viewsettings>

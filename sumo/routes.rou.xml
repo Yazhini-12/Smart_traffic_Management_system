@@ -1,0 +1,465 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<routes>
+
+    <!-- ===================================================== -->
+    <!-- VEHICLE TYPES -->
+    <!-- ===================================================== -->
+
+    <!-- NORMAL CAR -->
+    <vType
+        id="car"
+        accel="2.6"
+        decel="4.5"
+        sigma="0.5"
+        length="5"
+        minGap="2.5"
+        maxSpeed="13.89"
+        color="0, 120, 255"
+        guiShape="passenger"/>
+
+    <!-- MOTORCYCLE -->
+    <vType
+        id="motorcycle"
+        accel="3.0"
+        decel="4.5"
+        sigma="0.6"
+        length="2.2"
+        minGap="1.5"
+        maxSpeed="13.89"
+        color="0,0,0"
+        guiShape="motorcycle"/>
+
+    <!-- BUS -->
+    <vType
+        id="bus"
+        accel="1.2"
+        decel="4.0"
+        sigma="0.5"
+        length="12"
+        minGap="3.0"
+        maxSpeed="11.11"
+        color="255, 165, 0"
+        guiShape="bus"/>
+
+    <!-- TRUCK -->
+    <vType
+        id="truck"
+        accel="1.3"
+        decel="4.0"
+        sigma="0.5"
+        length="10"
+        minGap="3.0"
+        maxSpeed="11.11"
+        guiShape="truck"/>
+
+    <!-- AMBULANCE -->
+    <vType
+        id="ambulance"
+        accel="3.0"
+        decel="5.0"
+        sigma="0.2"
+        length="5"
+        minGap="2.5"
+        maxSpeed="16.67"
+        color="0,0,255"
+        guiShape="emergency"/>
+
+
+    <!-- ===================================================== -->
+    <!-- STRAIGHT ROUTES -->
+    <!-- ===================================================== -->
+
+    <route
+        id="N_S"
+        edges="N_in S_out"/>
+
+    <route
+        id="S_N"
+        edges="S_in N_out"/>
+
+    <route
+        id="E_W"
+        edges="E_in W_out"/>
+
+    <route
+        id="W_E"
+        edges="W_in E_out"/>
+
+
+    <!-- ===================================================== -->
+    <!-- TURNING ROUTES -->
+    <!-- ===================================================== -->
+
+    <route
+        id="N_E"
+        edges="N_in E_out"/>
+
+    <route
+        id="N_W"
+        edges="N_in W_out"/>
+
+    <route
+        id="S_E"
+        edges="S_in E_out"/>
+
+    <route
+        id="S_W"
+        edges="S_in W_out"/>
+
+    <route
+        id="E_N"
+        edges="E_in N_out"/>
+
+    <route
+        id="E_S"
+        edges="E_in S_out"/>
+
+    <route
+        id="W_N"
+        edges="W_in N_out"/>
+
+    <route
+        id="W_S"
+        edges="W_in S_out"/>
+
+
+    <!-- ===================================================== -->
+    <!-- NORMAL CAR TRAFFIC -->
+    <!-- MODERATE RATE - PREVENTS EXCESSIVE FLOODING -->
+    <!-- ===================================================== -->
+
+    <!-- NORTH -->
+
+    <flow
+        id="northCarStraight"
+        type="car"
+        route="N_S"
+        begin="0"
+        end="900"
+        period="7"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="northCarRight"
+        type="car"
+        route="N_E"
+        begin="0"
+        end="900"
+        period="12"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="northCarLeft"
+        type="car"
+        route="N_W"
+        begin="0"
+        end="900"
+        period="14"
+        departLane="random"
+        departSpeed="max"/>
+
+
+    <!-- SOUTH -->
+
+    <flow
+        id="southCarStraight"
+        type="car"
+        route="S_N"
+        begin="0"
+        end="900"
+        period="7"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="southCarRight"
+        type="car"
+        route="S_W"
+        begin="0"
+        end="900"
+        period="12"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="southCarLeft"
+        type="car"
+        route="S_E"
+        begin="0"
+        end="900"
+        period="14"
+        departLane="random"
+        departSpeed="max"/>
+
+
+    <!-- EAST -->
+
+    <flow
+        id="eastCarStraight"
+        type="car"
+        route="E_W"
+        begin="0"
+        end="900"
+        period="6"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="eastCarRight"
+        type="car"
+        route="E_N"
+        begin="0"
+        end="900"
+        period="11"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="eastCarLeft"
+        type="car"
+        route="E_S"
+        begin="0"
+        end="900"
+        period="13"
+        departLane="random"
+        departSpeed="max"/>
+
+
+    <!-- WEST -->
+
+    <flow
+        id="westCarStraight"
+        type="car"
+        route="W_E"
+        begin="0"
+        end="900"
+        period="7"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="westCarRight"
+        type="car"
+        route="W_S"
+        begin="0"
+        end="900"
+        period="11"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="westCarLeft"
+        type="car"
+        route="W_N"
+        begin="0"
+        end="900"
+        period="13"
+        departLane="random"
+        departSpeed="max"/>
+
+
+    <!-- ===================================================== -->
+    <!-- MOTORCYCLE TRAFFIC -->
+    <!-- MODERATE -->
+    <!-- ===================================================== -->
+
+    <flow
+        id="northMotorcycle"
+        type="motorcycle"
+        route="N_S"
+        begin="0"
+        end="900"
+        period="11"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="southMotorcycle"
+        type="motorcycle"
+        route="S_N"
+        begin="0"
+        end="900"
+        period="11"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="eastMotorcycle"
+        type="motorcycle"
+        route="E_W"
+        begin="0"
+        end="900"
+        period="10"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="westMotorcycle"
+        type="motorcycle"
+        route="W_E"
+        begin="0"
+        end="900"
+        period="11"
+        departLane="random"
+        departSpeed="max"/>
+
+
+    <!-- ===================================================== -->
+    <!-- BUSES -->
+    <!-- ===================================================== -->
+
+    <flow
+        id="busNorth"
+        type="bus"
+        route="N_S"
+        begin="20"
+        end="900"
+        period="45"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="busSouth"
+        type="bus"
+        route="S_N"
+        begin="40"
+        end="900"
+        period="50"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="busEast"
+        type="bus"
+        route="E_W"
+        begin="60"
+        end="900"
+        period="45"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="busWest"
+        type="bus"
+        route="W_E"
+        begin="80"
+        end="900"
+        period="50"
+        departLane="random"
+        departSpeed="max"/>
+
+
+    <!-- ===================================================== -->
+    <!-- TRUCKS -->
+    <!-- ===================================================== -->
+
+    <flow
+        id="truckNorth"
+        type="truck"
+        route="N_S"
+        begin="30"
+        end="900"
+        period="60"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="truckSouth"
+        type="truck"
+        route="S_N"
+        begin="50"
+        end="900"
+        period="65"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="truckEast"
+        type="truck"
+        route="E_W"
+        begin="70"
+        end="900"
+        period="60"
+        departLane="random"
+        departSpeed="max"/>
+
+    <flow
+        id="truckWest"
+        type="truck"
+        route="W_E"
+        begin="90"
+        end="900"
+        period="65"
+        departLane="random"
+        departSpeed="max"/>
+
+
+    <!-- ===================================================== -->
+    <!-- EMERGENCY VEHICLES -->
+    <!-- ===================================================== -->
+    <!--
+        IMPORTANT:
+        These are VEHICLES, not flows.
+
+        All four ambulances are inserted at the SAME TIME.
+        This tests the important edge case:
+
+        NORTH ambulance
+        SOUTH ambulance
+        EAST ambulance
+        WEST ambulance
+
+        arriving simultaneously.
+    -->
+
+
+    <!-- ===================================================== -->
+<!-- EMERGENCY VEHICLES -->
+<!-- ALL FOUR ARRIVE AT 300 SECONDS -->
+<!-- ===================================================== -->
+
+<vehicle
+    id="ambulance_N_01"
+    type="ambulance"
+    route="N_S"
+    depart="100"
+    departLane="best"
+    departPos="free"
+    departSpeed="max"
+    color="0,0,255"/>
+
+<vehicle
+    id="ambulance_S_01"
+    type="ambulance"
+    route="S_N"
+    depart="100"
+    departLane="best"
+    departPos="free"
+    departSpeed="max"
+    color="0,0,255"/>
+
+<vehicle
+    id="ambulance_E_01"
+    type="ambulance"
+    route="E_W"
+    depart="100"
+    departLane="best"
+    departPos="free"
+    departSpeed="max"
+    color="0,0,255"/>
+
+<vehicle
+    id="ambulance_W_01"
+    type="ambulance"
+    route="W_E"
+    depart="100"
+    departLane="best"
+    departPos="free"
+    departSpeed="max"
+    color="0,0,255"/>
+
+
+</routes>

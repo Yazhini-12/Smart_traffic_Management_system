@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<configuration>
+
+
+    <!-- ===================================================== -->
+    <!-- INPUT -->
+    <!-- ===================================================== -->
+
+    <input>
+
+        <net-file
+            value="sih_intersection.net.xml"/>
+
+        <route-files
+            value="routes.rou.xml"/>
+
+        <gui-settings-file
+            value="viewsettings.xml"/>
+
+    </input>
+
+
+    <!-- ===================================================== -->
+    <!-- TIME -->
+    <!-- ===================================================== -->
+
+    <time>
+
+        <begin
+            value="0"/>
+
+        <end
+            value="900"/>
+
+    </time>
+
+
+    <!-- ===================================================== -->
+    <!-- PROCESSING -->
+    <!-- ===================================================== -->
+
+    <processing>
+
+        <!-- Never teleport vehicles -->
+        <time-to-teleport
+            value="-1"/>
+
+    </processing>
+
+
+    <!-- ===================================================== -->
+    <!-- REPORT -->
+    <!-- ===================================================== -->
+
+    <report>
+
+        <verbose
+            value="true"/>
+
+        <duration-log.statistics
+            value="true"/>
+
+    </report>
+
+
+</configuration>
