@@ -1,722 +1,304 @@
-# ============================================================
-# SMART TRAFFIC MANAGEMENT SYSTEM
-# SUMO + TraCI
-#
-# FEATURES
-# ------------------------------------------------------------
-# 1. Adaptive traffic signal
-# 2. Traffic-density priority
-# 3. Queue priority
-# 4. Waiting-time priority
-# 5. Starvation prevention
-# 6. Emergency / ambulance priority
-# 7. Four simultaneous ambulance handling
-# 8. Safe yellow transition
-# 9. All-red safety clearance
-# 10. Moderate traffic demand
-# 11. CSV result generation
-#
-# SIGNAL TRANSITION
-# ------------------------------------------------------------
-#
-# CURRENT GREEN
-#       |
-#       v
-# CURRENT YELLOW
-#       |
-#       v
-# ALL RED
-#       |
-#       v
-# NEXT GREEN
-#
-# ============================================================
-
 import os
 import csv
-import traci
+import sys
+from collections import deque
+
+try:
+    import traci
+except ImportError:
+    sumo_home = os.environ.get("SUMO_HOME")
+
+    if not sumo_home:
+        raise
+
+    sys.path.append(
+        os.path.join(sumo_home, "tools")
+    )
+
+    import traci
 
 
 # ============================================================
-# PROJECT PATH
+# INTELLI-TRAFFIC
+# ADAPTIVE + PREDICTIVE + EMERGENCY + FAIRNESS
 # ============================================================
 
-PROJECT_ROOT = os.path.dirname(
+PROJECT_DIR = os.path.dirname(
     os.path.dirname(
         os.path.abspath(__file__)
     )
 )
 
 SUMO_CONFIG = os.path.join(
-    PROJECT_ROOT,
+    PROJECT_DIR,
     "sumo",
     "simulation.sumocfg"
 )
 
-
-# ============================================================
-# SUMO SETTINGS
-# ============================================================
+RESULTS_FILE = os.path.join(
+    PROJECT_DIR,
+    "results.csv"
+)
 
 SUMO_BINARY = "sumo-gui"
 
-SIMULATION_END = 1000
-
-GUI_DELAY = 100
-
-
-# ============================================================
-# TRAFFIC LIGHT
-# ============================================================
-
 TLS_ID = "J1"
 
+SIMULATION_END = 1000
+
 
 # ============================================================
-# DIRECTIONS
+# CONTROLLER SETTINGS
 # ============================================================
 
-DIRECTIONS = [
+DECISION_INTERVAL = 3.0
+
+MIN_GREEN = 12.0
+
+MAX_GREEN = 35.0
+
+EMERGENCY_MAX_GREEN = 55.0
+
+YELLOW_TIME = 3.0
+
+SIGNIFICANT_PRIORITY_FACTOR = 1.20
+
+HISTORY_SIZE = 6
+
+
+DIRECTIONS = (
     "NORTH",
     "SOUTH",
     "EAST",
     "WEST"
-]
+)
 
 
 # ============================================================
-# SIGNAL SETTINGS
-# ============================================================
-
-DECISION_INTERVAL = 5
-
-MIN_GREEN = 15
-
-MAX_GREEN = 60
-
-YELLOW_TIME = 3
-
-ALL_RED_TIME = 1
-
-STARVATION_LIMIT = 90
-
-
-# ============================================================
-# PRIORITY WEIGHTS
-# ============================================================
-
-VEHICLE_WEIGHT = 1.0
-
-QUEUE_WEIGHT = 2.0
-
-WAITING_WEIGHT = 0.5
-
-STARVATION_WEIGHT = 2.5
-
-
-# ============================================================
-# SWITCH THRESHOLD
-# ============================================================
-
-SIGNIFICANT_PRIORITY_FACTOR = 1.20
-
-
-# ============================================================
-# GLOBAL SIGNAL STATE
+# GLOBAL VARIABLES
 # ============================================================
 
 current_green = None
 
-green_started_at = 0
-
-
-# ============================================================
-# STARVATION TRACKING
-# ============================================================
+green_started_at = 0.0
 
 last_served = {
-    direction: 0
+    "NORTH": 0.0,
+    "SOUTH": 0.0,
+    "EAST": 0.0,
+    "WEST": 0.0
+}
+
+
+history = {
+
+    direction: deque(
+        maxlen=HISTORY_SIZE
+    )
+
     for direction in DIRECTIONS
 }
 
 
-# ============================================================
-# EMERGENCY FAIRNESS
-# ============================================================
+controlled_links = []
 
-last_emergency_served = None
+incoming_lanes = {
+
+    "NORTH": [],
+    "SOUTH": [],
+    "EAST": [],
+    "WEST": []
+
+}
 
 
-# ============================================================
-# CSV
-# ============================================================
+csv_file = None
 
-RESULTS_FILE = os.path.join(
-    PROJECT_ROOT,
-    "results.csv"
-)
-
-csv_file = open(
-    RESULTS_FILE,
-    "w",
-    newline=""
-)
-
-writer = csv.writer(csv_file)
-
-writer.writerow([
-    "time",
-
-    "north_vehicles",
-    "south_vehicles",
-    "east_vehicles",
-    "west_vehicles",
-
-    "north_queue",
-    "south_queue",
-    "east_queue",
-    "west_queue",
-
-    "north_wait",
-    "south_wait",
-    "east_wait",
-    "west_wait",
-
-    "north_priority",
-    "south_priority",
-    "east_priority",
-    "west_priority",
-
-    "north_ambulance",
-    "south_ambulance",
-    "east_ambulance",
-    "west_ambulance",
-
-    "total_ambulances",
-
-    "current_green",
-
-    "selected_direction",
-
-    "mode"
-])
+writer = None
 
 
 # ============================================================
-# DIRECTION FROM LANE
+# DIRECTION DETECTION
 # ============================================================
 
-def get_direction_from_lane(lane_id):
+def get_direction_from_lane(
+    lane_id
+):
 
     if not lane_id:
         return None
 
-    lane_id = lane_id.upper()
+    lane = str(
+        lane_id
+    )
 
-    if lane_id.startswith("N_IN"):
+    lane_upper = lane.upper()
+
+    # --------------------------------------------------------
+    # YOUR SUMO NETWORK STYLE
+    # --------------------------------------------------------
+
+    if lane_upper.startswith(
+        "N_IN"
+    ):
         return "NORTH"
 
-    if lane_id.startswith("S_IN"):
+    if lane_upper.startswith(
+        "S_IN"
+    ):
         return "SOUTH"
 
-    if lane_id.startswith("E_IN"):
+    if lane_upper.startswith(
+        "E_IN"
+    ):
         return "EAST"
 
-    if lane_id.startswith("W_IN"):
+    if lane_upper.startswith(
+        "W_IN"
+    ):
         return "WEST"
 
-    return None
+    # --------------------------------------------------------
+    # FALLBACK
+    # --------------------------------------------------------
 
+    first_part = (
+        lane_upper
+        .replace("-", "_")
+        .split("_")[0]
+    )
 
-# ============================================================
-# GET VEHICLE DIRECTION
-# ============================================================
+    mapping = {
 
-def get_vehicle_direction(vehicle_id):
+        "N": "NORTH",
+        "NORTH": "NORTH",
 
-    try:
+        "S": "SOUTH",
+        "SOUTH": "SOUTH",
 
-        lane_id = traci.vehicle.getLaneID(
-            vehicle_id
-        )
+        "E": "EAST",
+        "EAST": "EAST",
 
-        return get_direction_from_lane(
-            lane_id
-        )
+        "W": "WEST",
+        "WEST": "WEST"
 
-    except Exception:
-
-        return None
-
-
-# ============================================================
-# CHECK AMBULANCE
-# ============================================================
-
-def is_ambulance(vehicle_id):
-
-    try:
-
-        type_id = traci.vehicle.getTypeID(
-            vehicle_id
-        )
-
-        if type_id.lower() == "ambulance":
-            return True
-
-    except Exception:
-        pass
-
-    if "ambulance" in vehicle_id.lower():
-        return True
-
-    return False
-
-
-# ============================================================
-# COLLECT TRAFFIC
-# ============================================================
-
-def collect_traffic():
-
-    traffic = {
-        direction: {
-            "vehicles": 0,
-            "queue": 0,
-            "waiting": 0.0,
-            "speed": 0.0,
-            "ambulances": []
-        }
-        for direction in DIRECTIONS
     }
 
-    speed_sum = {
-        direction: 0.0
-        for direction in DIRECTIONS
-    }
-
-    speed_count = {
-        direction: 0
-        for direction in DIRECTIONS
-    }
+    return mapping.get(
+        first_part
+    )
 
 
-    vehicle_ids = traci.vehicle.getIDList()
+# ============================================================
+# BUILD TRAFFIC LIGHT MAP
+# ============================================================
 
+def build_tls_map():
 
-    for vehicle_id in vehicle_ids:
+    global controlled_links
+    global incoming_lanes
 
-        direction = get_vehicle_direction(
-            vehicle_id
+    controlled_links = (
+        traci.trafficlight
+        .getControlledLinks(
+            TLS_ID
         )
+    )
 
-        if direction is None:
+    incoming_lanes = {
+
+        "NORTH": [],
+        "SOUTH": [],
+        "EAST": [],
+        "WEST": []
+
+    }
+
+    for links in controlled_links:
+
+        if not links:
             continue
 
+        for link in links:
 
-        # ----------------------------------------------------
-        # VEHICLE COUNT
-        # ----------------------------------------------------
+            if not link:
+                continue
 
-        traffic[direction]["vehicles"] += 1
+            incoming_lane = link[0]
 
-
-        # ----------------------------------------------------
-        # WAITING TIME
-        # ----------------------------------------------------
-
-        try:
-
-            waiting = traci.vehicle.getWaitingTime(
-                vehicle_id
-            )
-
-        except Exception:
-
-            waiting = 0.0
-
-
-        traffic[direction]["waiting"] += waiting
-
-
-        # ----------------------------------------------------
-        # SPEED
-        # ----------------------------------------------------
-
-        try:
-
-            speed = traci.vehicle.getSpeed(
-                vehicle_id
-            )
-
-        except Exception:
-
-            speed = 0.0
-
-
-        speed_sum[direction] += speed
-
-        speed_count[direction] += 1
-
-
-        # ----------------------------------------------------
-        # QUEUE
-        # ----------------------------------------------------
-
-        if speed < 0.5:
-
-            traffic[direction]["queue"] += 1
-
-
-        # ----------------------------------------------------
-        # AMBULANCE
-        # ----------------------------------------------------
-
-        if is_ambulance(vehicle_id):
-
-            traffic[direction]["ambulances"].append(
-                vehicle_id
-            )
-
-
-    # ========================================================
-    # AVERAGE SPEED
-    # ========================================================
-
-    for direction in DIRECTIONS:
-
-        if speed_count[direction] > 0:
-
-            traffic[direction]["speed"] = (
-                speed_sum[direction]
-                /
-                speed_count[direction]
-            )
-
-
-    return traffic
-
-
-# ============================================================
-# STARVATION
-# ============================================================
-
-def get_starvation(
-    direction,
-    now
-):
-
-    if last_served[direction] == 0:
-
-        return now
-
-    return max(
-        0,
-        now - last_served[direction]
-    )
-
-
-# ============================================================
-# PRIORITY CALCULATION
-# ============================================================
-
-def calculate_priority(
-    direction,
-    traffic,
-    now
-):
-
-    vehicles = (
-        traffic[direction]["vehicles"]
-    )
-
-    queue = (
-        traffic[direction]["queue"]
-    )
-
-    waiting = (
-        traffic[direction]["waiting"]
-    )
-
-    starvation = get_starvation(
-        direction,
-        now
-    )
-
-
-    # --------------------------------------------------------
-    # NORMALIZED WAITING SCORE
-    # --------------------------------------------------------
-
-    waiting_score = min(
-        waiting / 10.0,
-        100
-    )
-
-
-    # --------------------------------------------------------
-    # STARVATION SCORE
-    # --------------------------------------------------------
-
-    starvation_score = min(
-        starvation,
-        STARVATION_LIMIT
-    )
-
-
-    # --------------------------------------------------------
-    # PRIORITY
-    # --------------------------------------------------------
-
-    priority = (
-
-        vehicles
-        * VEHICLE_WEIGHT
-
-        +
-
-        queue
-        * QUEUE_WEIGHT
-
-        +
-
-        waiting_score
-        * WAITING_WEIGHT
-
-        +
-
-        starvation_score
-        * STARVATION_WEIGHT
-    )
-
-
-    return priority
-
-
-# ============================================================
-# NORMAL PRIORITY SELECTION
-# ============================================================
-
-def select_normal_direction(
-    traffic,
-    now
-):
-
-    priorities = {}
-
-
-    for direction in DIRECTIONS:
-
-        priorities[direction] = (
-            calculate_priority(
-                direction,
-                traffic,
-                now
-            )
-        )
-
-
-    # ========================================================
-    # STARVATION PROTECTION
-    # ========================================================
-
-    starving = []
-
-
-    for direction in DIRECTIONS:
-
-        starvation = get_starvation(
-            direction,
-            now
-        )
-
-        vehicles = (
-            traffic[direction]["vehicles"]
-        )
-
-
-        if (
-            starvation >= STARVATION_LIMIT
-            and
-            vehicles > 0
-        ):
-
-            starving.append(
-                (
-                    priorities[direction],
-                    direction
+            direction = (
+                get_direction_from_lane(
+                    incoming_lane
                 )
             )
 
+            if direction is None:
+                continue
 
-    if starving:
+            if (
+                incoming_lane
+                not in
+                incoming_lanes[
+                    direction
+                ]
+            ):
 
-        starving.sort(
-            reverse=True
+                incoming_lanes[
+                    direction
+                ].append(
+                    incoming_lane
+                )
+
+
+    print()
+    print("=" * 90)
+
+    print(
+        "TRAFFIC LIGHT LINK MAP"
+    )
+
+    print("=" * 90)
+
+    for direction in DIRECTIONS:
+
+        print(
+            f"{direction}:"
         )
 
-        return (
-            starving[0][1],
-            priorities
-        )
+        for lane in incoming_lanes[
+            direction
+        ]:
+
+            print(
+                f"   {lane}"
+            )
+
+    print("=" * 90)
 
 
-    # ========================================================
-    # IGNORE EMPTY DIRECTIONS
-    # ========================================================
-
-    active = [
+    missing = [
 
         direction
 
         for direction in DIRECTIONS
 
-        if traffic[direction]["vehicles"] > 0
+        if not incoming_lanes[
+            direction
+        ]
 
     ]
 
+    if missing:
 
-    if not active:
+        raise RuntimeError(
 
-        return (
-            current_green,
-            priorities
-        )
+            "Could not detect incoming lanes for: "
 
-
-    # ========================================================
-    # HIGHEST PRIORITY
-    # ========================================================
-
-    best_direction = max(
-        active,
-        key=lambda d: priorities[d]
-    )
-
-
-    return (
-        best_direction,
-        priorities
-    )
-
-
-# ============================================================
-# EMERGENCY SELECTION
-# ============================================================
-
-def select_emergency_direction(
-    traffic
-):
-
-    emergency_directions = []
-
-
-    for direction in DIRECTIONS:
-
-        if traffic[direction]["ambulances"]:
-
-            emergency_directions.append(
-                direction
+            + ", ".join(
+                missing
             )
 
-
-    # ========================================================
-    # NO AMBULANCE
-    # ========================================================
-
-    if not emergency_directions:
-
-        return None
-
-
-    # ========================================================
-    # IF CURRENT GREEN HAS AMBULANCE,
-    # KEEP SERVING IT FIRST
-    # ========================================================
-
-    if (
-        current_green in emergency_directions
-    ):
-
-        return current_green
-
-
-    # ========================================================
-    # FAIR EMERGENCY HANDLING
-    #
-    # When 4 ambulances arrive together:
-    #
-    # N -> S -> E -> W
-    #
-    # is used as tie-breaking order.
-    # ========================================================
-
-    candidates = []
-
-
-    for direction in emergency_directions:
-
-        ambulance_id = (
-            traffic[direction]["ambulances"][0]
         )
-
-
-        try:
-
-            waiting = (
-                traci.vehicle.getWaitingTime(
-                    ambulance_id
-                )
-            )
-
-        except Exception:
-
-            waiting = 0.0
-
-
-        try:
-
-            distance = (
-                traci.vehicle.getDistance(
-                    ambulance_id
-                )
-            )
-
-        except Exception:
-
-            distance = 999999
-
-
-        score = (
-
-            100000
-
-            +
-
-            waiting * 1000
-
-            -
-
-            distance * 0.1
-
-        )
-
-
-        candidates.append(
-            (
-                score,
-                direction
-            )
-        )
-
-
-    candidates.sort(
-        key=lambda x: x[0],
-        reverse=True
-    )
-
-
-    return candidates[0][1]
 
 
 # ============================================================
@@ -728,16 +310,12 @@ def create_signal_state(
     yellow_direction=None
 ):
 
-    controlled_links = (
-        traci.trafficlight.getControlledLinks(
-            TLS_ID
-        )
-    )
-
-
     state = [
+
         "r"
+
         for _ in controlled_links
+
     ]
 
 
@@ -770,7 +348,7 @@ def create_signal_state(
 
 
             # =================================================
-            # GREEN
+            # GREEN HAS PRIORITY
             # =================================================
 
             if (
@@ -799,70 +377,905 @@ def create_signal_state(
                 break
 
 
-    return "".join(state)
+    return "".join(
+        state
+    )
 
 
 # ============================================================
 # SET GREEN
 # ============================================================
 
-def set_green(direction):
+def set_green(
+    direction
+):
 
     state = create_signal_state(
+
         green_direction=direction
+
     )
 
     traci.trafficlight.setRedYellowGreenState(
+
         TLS_ID,
+
         state
+
     )
 
 
 # ============================================================
-# SET YELLOW
+# PREPARE NEXT DIRECTION
 # ============================================================
 
-def set_yellow(direction):
+def set_prepare(
+    current_direction,
+    next_direction
+):
+
+    """
+    IMPORTANT:
+
+    Current direction remains GREEN.
+
+    Next direction becomes YELLOW.
+
+    All other directions remain RED.
+
+    Example:
+
+    NORTH = GREEN
+    SOUTH = RED
+    EAST  = YELLOW
+    WEST  = RED
+    """
 
     state = create_signal_state(
-        yellow_direction=direction
+
+        green_direction=current_direction,
+
+        yellow_direction=next_direction
+
     )
 
     traci.trafficlight.setRedYellowGreenState(
+
         TLS_ID,
+
         state
+
     )
 
+    return state
+
 
 # ============================================================
-# SET ALL RED
+# SIGNAL DISPLAY
 # ============================================================
 
-def set_all_red():
+def print_signal_state(
+    current_direction=None,
+    yellow_direction=None
+):
 
-    controlled_links = (
-        traci.trafficlight.getControlledLinks(
-            TLS_ID
+    print()
+    print(
+        "SIGNAL STATE"
+    )
+
+    print("-" * 55)
+
+
+    for direction in DIRECTIONS:
+
+        if (
+            direction
+            ==
+            current_direction
+        ):
+
+            print(
+                f"🟢 {direction} = GREEN"
+            )
+
+        elif (
+            direction
+            ==
+            yellow_direction
+        ):
+
+            print(
+                f"🟡 {direction} = YELLOW"
+            )
+
+        else:
+
+            print(
+                f"🔴 {direction} = RED"
+            )
+
+    print("-" * 55)
+
+
+# ============================================================
+# AMBULANCE DETECTION
+# ============================================================
+
+def is_ambulance(
+    vehicle_id
+):
+
+    try:
+
+        vehicle_type = (
+            traci.vehicle
+            .getTypeID(
+                vehicle_id
+            )
+            .lower()
         )
+
+    except Exception:
+
+        vehicle_type = ""
+
+
+    vehicle_name = (
+        str(
+            vehicle_id
+        )
+        .lower()
     )
 
-    state = "r" * len(
-        controlled_links
-    )
 
-    traci.trafficlight.setRedYellowGreenState(
-        TLS_ID,
-        state
+    return (
+
+        vehicle_type
+        ==
+        "ambulance"
+
+        or
+
+        "ambulance"
+        in
+        vehicle_type
+
+        or
+
+        "ambulance"
+        in
+        vehicle_name
+
+        or
+
+        vehicle_name.startswith(
+            "amb_"
+        )
+
     )
 
 
 # ============================================================
-# SAFE SIGNAL TRANSITION
+# AMBULANCE ETA
+# ============================================================
+
+def ambulance_eta(
+    vehicle_id
+):
+
+    try:
+
+        lane_id = (
+            traci.vehicle
+            .getLaneID(
+                vehicle_id
+            )
+        )
+
+
+        if (
+            not lane_id
+            or
+            lane_id.startswith(":")
+        ):
+
+            return 9999.0
+
+
+        position = (
+            traci.vehicle
+            .getLanePosition(
+                vehicle_id
+            )
+        )
+
+
+        lane_length = (
+            traci.lane
+            .getLength(
+                lane_id
+            )
+        )
+
+
+        distance = max(
+
+            0.0,
+
+            lane_length
+            -
+            position
+
+        )
+
+
+        speed = max(
+
+            0.1,
+
+            traci.vehicle
+            .getSpeed(
+                vehicle_id
+            )
+
+        )
+
+
+        return (
+            distance
+            /
+            speed
+        )
+
+
+    except Exception:
+
+        return 9999.0
+
+
+# ============================================================
+# TRAFFIC COLLECTION
+# ============================================================
+
+def collect_traffic():
+
+    traffic = {}
+
+
+    for direction in DIRECTIONS:
+
+        vehicle_ids = set()
+
+        ambulances = []
+
+        total_waiting = 0.0
+
+        total_speed = 0.0
+
+        speed_count = 0
+
+        queue = 0
+
+        occupancy_sum = 0.0
+
+        lane_count = 0
+
+
+        for lane_id in incoming_lanes[
+            direction
+        ]:
+
+            try:
+
+                ids = (
+                    traci.lane
+                    .getLastStepVehicleIDs(
+                        lane_id
+                    )
+                )
+
+
+                vehicle_ids.update(
+                    ids
+                )
+
+
+                queue += (
+                    traci.lane
+                    .getLastStepHaltingNumber(
+                        lane_id
+                    )
+                )
+
+
+                total_waiting += (
+                    traci.lane
+                    .getWaitingTime(
+                        lane_id
+                    )
+                )
+
+
+                vehicle_count = (
+                    traci.lane
+                    .getLastStepVehicleNumber(
+                        lane_id
+                    )
+                )
+
+
+                mean_speed = (
+                    traci.lane
+                    .getLastStepMeanSpeed(
+                        lane_id
+                    )
+                )
+
+
+                if vehicle_count > 0:
+
+                    total_speed += (
+
+                        mean_speed
+                        *
+                        vehicle_count
+
+                    )
+
+                    speed_count += (
+                        vehicle_count
+                    )
+
+
+                occupancy_sum += (
+                    traci.lane
+                    .getLastStepOccupancy(
+                        lane_id
+                    )
+                )
+
+
+                lane_count += 1
+
+
+            except Exception:
+
+                continue
+
+
+        for vehicle_id in vehicle_ids:
+
+            if is_ambulance(
+                vehicle_id
+            ):
+
+                ambulances.append(
+                    vehicle_id
+                )
+
+
+        if speed_count > 0:
+
+            mean_speed = (
+
+                total_speed
+                /
+                speed_count
+
+            )
+
+        else:
+
+            mean_speed = 0.0
+
+
+        if lane_count > 0:
+
+            occupancy = (
+
+                occupancy_sum
+                /
+                lane_count
+
+            )
+
+        else:
+
+            occupancy = 0.0
+
+
+        traffic[
+            direction
+        ] = {
+
+            "vehicles":
+                len(
+                    vehicle_ids
+                ),
+
+            "queue":
+                int(
+                    queue
+                ),
+
+            "waiting":
+                float(
+                    total_waiting
+                ),
+
+            "speed":
+                float(
+                    mean_speed
+                ),
+
+            "occupancy":
+                float(
+                    occupancy
+                ),
+
+            "ambulances":
+                ambulances,
+
+            "ambulance_eta":
+                (
+                    min(
+                        ambulance_eta(
+                            v
+                        )
+                        for v
+                        in ambulances
+                    )
+
+                    if ambulances
+
+                    else None
+                )
+
+        }
+
+
+    return traffic
+
+
+# ============================================================
+# PREDICTIVE TRAFFIC HISTORY
+# ============================================================
+
+def update_history(
+    traffic
+):
+
+    for direction in DIRECTIONS:
+
+        data = traffic[
+            direction
+        ]
+
+        history[
+            direction
+        ].append({
+
+            "vehicles":
+                data[
+                    "vehicles"
+                ],
+
+            "queue":
+                data[
+                    "queue"
+                ],
+
+            "waiting":
+                data[
+                    "waiting"
+                ]
+
+        })
+
+
+# ============================================================
+# CONGESTION TREND
+# ============================================================
+
+def congestion_trend(
+    direction
+):
+
+    values = history[
+        direction
+    ]
+
+
+    if len(values) < 2:
+
+        return 0.0
+
+
+    first = values[0]
+
+    latest = values[-1]
+
+
+    vehicle_change = (
+
+        latest[
+            "vehicles"
+        ]
+
+        -
+
+        first[
+            "vehicles"
+        ]
+
+    )
+
+
+    queue_change = (
+
+        latest[
+            "queue"
+        ]
+
+        -
+
+        first[
+            "queue"
+        ]
+
+    )
+
+
+    waiting_change = (
+
+        latest[
+            "waiting"
+        ]
+
+        -
+
+        first[
+            "waiting"
+        ]
+
+    )
+
+
+    return (
+
+        vehicle_change
+        +
+
+        queue_change * 2.0
+
+        +
+
+        max(
+            -20.0,
+            min(
+                20.0,
+                waiting_change / 5.0
+            )
+        )
+
+    )
+
+
+# ============================================================
+# STARVATION
+# ============================================================
+
+def get_starvation(
+    direction,
+    now
+):
+
+    return max(
+
+        0.0,
+
+        now
+        -
+        last_served[
+            direction
+        ]
+
+    )
+
+
+# ============================================================
+# PRIORITY ENGINE
+# ============================================================
+
+def calculate_priorities(
+    traffic,
+    now
+):
+
+    priorities = {}
+
+
+    for direction in DIRECTIONS:
+
+        data = traffic[
+            direction
+        ]
+
+
+        vehicles = data[
+            "vehicles"
+        ]
+
+        queue = data[
+            "queue"
+        ]
+
+        waiting = data[
+            "waiting"
+        ]
+
+        speed = data[
+            "speed"
+        ]
+
+
+        starvation = (
+            get_starvation(
+                direction,
+                now
+            )
+        )
+
+
+        trend = (
+            congestion_trend(
+                direction
+            )
+        )
+
+
+        # ====================================================
+        # NORMAL TRAFFIC SCORE
+        # ====================================================
+
+        traffic_score = (
+
+            vehicles * 1.5
+
+            +
+
+            queue * 4.0
+
+            +
+
+            waiting * 0.8
+
+        )
+
+
+        # ====================================================
+        # LOW SPEED BONUS
+        # ====================================================
+
+        if vehicles > 0:
+
+            slow_bonus = max(
+
+                0.0,
+
+                10.0
+                -
+                speed
+
+            )
+
+            traffic_score += (
+
+                slow_bonus
+                *
+                1.5
+
+            )
+
+
+        # ====================================================
+        # PREDICTION
+        # ====================================================
+
+        prediction_score = max(
+
+            -10.0,
+
+            min(
+                30.0,
+                trend
+            )
+
+        )
+
+
+        # ====================================================
+        # FAIRNESS
+        # ====================================================
+
+        fairness_score = min(
+
+            35.0,
+
+            starvation
+            *
+            0.7
+
+        )
+
+
+        priorities[
+            direction
+        ] = (
+
+            traffic_score
+
+            +
+
+            prediction_score
+
+            +
+
+            fairness_score
+
+        )
+
+
+    return priorities
+
+
+# ============================================================
+# NORMAL DIRECTION SELECTION
+# ============================================================
+
+def select_normal_direction(
+    traffic,
+    priorities,
+    current_direction
+):
+
+    active = []
+
+
+    for direction in DIRECTIONS:
+
+        data = traffic[
+            direction
+        ]
+
+
+        activity = (
+
+            data[
+                "vehicles"
+            ]
+
+            +
+
+            data[
+                "queue"
+            ]
+
+            +
+
+            len(
+                data[
+                    "ambulances"
+                ]
+            )
+
+        )
+
+
+        if activity > 0:
+
+            active.append(
+                direction
+            )
+
+
+    if not active:
+
+        return current_direction
+
+
+    return max(
+
+        active,
+
+        key=lambda d: (
+
+            priorities[
+                d
+            ],
+
+            traffic[
+                d
+            ][
+                "queue"
+            ],
+
+            traffic[
+                d
+            ][
+                "vehicles"
+            ],
+
+            get_starvation(
+                d,
+                traci.simulation.getTime()
+            )
+
+        )
+
+    )
+
+
+# ============================================================
+# EMERGENCY DIRECTION
+# ============================================================
+
+def select_emergency_direction(
+    traffic
+):
+
+    emergencies = []
+
+
+    for direction in DIRECTIONS:
+
+        for vehicle_id in (
+            traffic[
+                direction
+            ][
+                "ambulances"
+            ]
+        ):
+
+            emergencies.append(
+
+                (
+
+                    ambulance_eta(
+                        vehicle_id
+                    ),
+
+                    direction,
+
+                    vehicle_id
+
+                )
+
+            )
+
+
+    if not emergencies:
+
+        return None
+
+
+    emergencies.sort(
+        key=lambda x: x[0]
+    )
+
+
+    return emergencies[0][1]
+
+
+# ============================================================
+# SWITCH DIRECTION
 # ============================================================
 
 def switch_direction(
     old_direction,
-    new_direction
+    new_direction,
+    emergency=False
 ):
 
     global current_green
@@ -870,15 +1283,10 @@ def switch_direction(
 
 
     if (
-        old_direction is None
-        or
-        new_direction is None
+        old_direction
+        ==
+        new_direction
     ):
-
-        return
-
-
-    if old_direction == new_direction:
 
         return
 
@@ -886,9 +1294,19 @@ def switch_direction(
     print()
     print("=" * 100)
 
-    print(
-        "🚦 SIGNAL TRANSITION"
-    )
+
+    if emergency:
+
+        print(
+            "🚨 EMERGENCY TRANSITION"
+        )
+
+    else:
+
+        print(
+            "🧠 NORMAL ADAPTIVE TRANSITION"
+        )
+
 
     print(
         f"CURRENT : {old_direction}"
@@ -898,24 +1316,43 @@ def switch_direction(
         f"NEXT    : {new_direction}"
     )
 
-    print("=" * 100)
-
 
     # ========================================================
     # STEP 1
-    # CURRENT GREEN -> CURRENT YELLOW
     # ========================================================
 
+    print()
     print(
-        f"🟡 {old_direction} = YELLOW"
+        "STEP 1 - PREPARE"
     )
 
-    print(
-        f"🔴 {new_direction} = RED"
+
+    print_signal_state(
+
+        current_direction=
+            old_direction,
+
+        yellow_direction=
+            new_direction
+
     )
 
-    set_yellow(
-        old_direction
+
+    # ========================================================
+    # VERY IMPORTANT
+    #
+    # CURRENT GREEN REMAINS GREEN
+    # NEXT DIRECTION BECOMES YELLOW
+    #
+    # NO ALL RED HERE
+    # ========================================================
+
+    set_prepare(
+
+        old_direction,
+
+        new_direction
+
     )
 
 
@@ -925,11 +1362,15 @@ def switch_direction(
 
 
     while (
+
         traci.simulation.getTime()
         -
         yellow_start
+
         <
+
         YELLOW_TIME
+
     ):
 
         traci.simulationStep()
@@ -937,35 +1378,29 @@ def switch_direction(
 
     # ========================================================
     # STEP 2
-    # ALL RED
     # ========================================================
 
+    print()
     print(
-        "🔴 ALL DIRECTIONS = RED"
-    )
-
-    set_all_red()
-
-
-    red_start = (
-        traci.simulation.getTime()
+        "STEP 2 - SWITCH"
     )
 
 
-    while (
-        traci.simulation.getTime()
-        -
-        red_start
-        <
-        ALL_RED_TIME
-    ):
+    print_signal_state(
 
-        traci.simulationStep()
+        current_direction=
+            new_direction,
+
+        yellow_direction=
+            None
+
+    )
 
 
     # ========================================================
-    # STEP 3
-    # NEW GREEN
+    # OLD = RED
+    # NEW = GREEN
+    # EVERYTHING ELSE = RED
     # ========================================================
 
     set_green(
@@ -978,115 +1413,123 @@ def switch_direction(
     )
 
 
-    now = (
+    green_started_at = (
         traci.simulation.getTime()
     )
 
 
-    green_started_at = now
-
-
     last_served[
         new_direction
-    ] = now
+    ] = (
+        green_started_at
+    )
 
 
     print(
-        f"🟢 {new_direction} = GREEN"
+        f"🟢 {new_direction} is now GREEN"
     )
 
     print(
-        "🔴 Other directions = RED"
+        f"🔴 {old_direction} is now RED"
+    )
+
+    print(
+        "🔴 All other directions = RED"
     )
 
     print("=" * 100)
 
 
 # ============================================================
-# PRINT TRAFFIC STATUS
+# CSV HEADER
 # ============================================================
 
-def print_status(
-    traffic,
-    priorities,
-    emergency,
-    selected
-):
+CSV_HEADER = [
 
-    now = (
-        traci.simulation.getTime()
+    "time",
+
+    "north_vehicles",
+    "south_vehicles",
+    "east_vehicles",
+    "west_vehicles",
+
+    "north_queue",
+    "south_queue",
+    "east_queue",
+    "west_queue",
+
+    "north_wait",
+    "south_wait",
+    "east_wait",
+    "west_wait",
+
+    "north_speed",
+    "south_speed",
+    "east_speed",
+    "west_speed",
+
+    "north_priority",
+    "south_priority",
+    "east_priority",
+    "west_priority",
+
+    "north_ambulance",
+    "south_ambulance",
+    "east_ambulance",
+    "west_ambulance",
+
+    "total_ambulances",
+
+    "current_green",
+
+    "selected_direction",
+
+    "mode"
+
+]
+
+
+# ============================================================
+# OPEN CSV
+# ============================================================
+
+def open_results():
+
+    global csv_file
+    global writer
+
+
+    csv_file = open(
+
+        RESULTS_FILE,
+
+        "w",
+
+        newline="",
+
+        encoding="utf-8"
+
     )
 
 
-    print()
-    print("=" * 125)
-
-    print(
-        f"TIME: {now:.0f}s"
+    writer = csv.writer(
+        csv_file
     )
 
-    print(
-        f"CURRENT GREEN: {current_green}"
+
+    writer.writerow(
+        CSV_HEADER
     )
 
-    print("=" * 125)
 
-
-    for direction in DIRECTIONS:
-
-        data = traffic[direction]
-
-        starvation = get_starvation(
-            direction,
-            now
-        )
-
-
-        print(
-
-            f"{direction:<6} | "
-
-            f"vehicles={data['vehicles']:<3} | "
-
-            f"queue={data['queue']:<3} | "
-
-            f"wait={data['waiting']:<8.1f} | "
-
-            f"speed={data['speed']:<6.2f} | "
-
-            f"starvation={starvation:<7.1f} | "
-
-            f"priority={priorities[direction]:<8.1f} | "
-
-            f"ambulance={len(data['ambulances'])}"
-
-        )
-
-
-    print("-" * 125)
-
-
-    if emergency:
-
-        print(
-            f"🚑 EMERGENCY PRIORITY: {emergency}"
-        )
-
-    else:
-
-        print(
-            f"🚗 NORMAL PRIORITY: {selected}"
-        )
-
-
-    print("=" * 125)
+    csv_file.flush()
 
 
 # ============================================================
 # WRITE CSV
 # ============================================================
 
-def write_csv(
+def write_results(
     traffic,
     priorities,
     selected,
@@ -1098,63 +1541,275 @@ def write_csv(
     )
 
 
-    ambulance_counts = {
-
-        direction:
-        len(
-            traffic[direction]["ambulances"]
-        )
-
-        for direction in DIRECTIONS
-
-    }
-
-
-    total_ambulances = sum(
-        ambulance_counts.values()
-    )
-
-
     writer.writerow([
 
         now,
 
-        traffic["NORTH"]["vehicles"],
-        traffic["SOUTH"]["vehicles"],
-        traffic["EAST"]["vehicles"],
-        traffic["WEST"]["vehicles"],
+        traffic[
+            "NORTH"
+        ][
+            "vehicles"
+        ],
 
-        traffic["NORTH"]["queue"],
-        traffic["SOUTH"]["queue"],
-        traffic["EAST"]["queue"],
-        traffic["WEST"]["queue"],
+        traffic[
+            "SOUTH"
+        ][
+            "vehicles"
+        ],
 
-        traffic["NORTH"]["waiting"],
-        traffic["SOUTH"]["waiting"],
-        traffic["EAST"]["waiting"],
-        traffic["WEST"]["waiting"],
+        traffic[
+            "EAST"
+        ][
+            "vehicles"
+        ],
 
-        priorities["NORTH"],
-        priorities["SOUTH"],
-        priorities["EAST"],
-        priorities["WEST"],
+        traffic[
+            "WEST"
+        ][
+            "vehicles"
+        ],
 
-        ambulance_counts["NORTH"],
-        ambulance_counts["SOUTH"],
-        ambulance_counts["EAST"],
-        ambulance_counts["WEST"],
 
-        total_ambulances,
+        traffic[
+            "NORTH"
+        ][
+            "queue"
+        ],
+
+        traffic[
+            "SOUTH"
+        ][
+            "queue"
+        ],
+
+        traffic[
+            "EAST"
+        ][
+            "queue"
+        ],
+
+        traffic[
+            "WEST"
+        ][
+            "queue"
+        ],
+
+
+        traffic[
+            "NORTH"
+        ][
+            "waiting"
+        ],
+
+        traffic[
+            "SOUTH"
+        ][
+            "waiting"
+        ],
+
+        traffic[
+            "EAST"
+        ][
+            "waiting"
+        ],
+
+        traffic[
+            "WEST"
+        ][
+            "waiting"
+        ],
+
+
+        traffic[
+            "NORTH"
+        ][
+            "speed"
+        ],
+
+        traffic[
+            "SOUTH"
+        ][
+            "speed"
+        ],
+
+        traffic[
+            "EAST"
+        ][
+            "speed"
+        ],
+
+        traffic[
+            "WEST"
+        ][
+            "speed"
+        ],
+
+
+        priorities[
+            "NORTH"
+        ],
+
+        priorities[
+            "SOUTH"
+        ],
+
+        priorities[
+            "EAST"
+        ],
+
+        priorities[
+            "WEST"
+        ],
+
+
+        len(
+            traffic[
+                "NORTH"
+            ][
+                "ambulances"
+            ]
+        ),
+
+        len(
+            traffic[
+                "SOUTH"
+            ][
+                "ambulances"
+            ]
+        ),
+
+        len(
+            traffic[
+                "EAST"
+            ][
+                "ambulances"
+            ]
+        ),
+
+        len(
+            traffic[
+                "WEST"
+            ][
+                "ambulances"
+            ]
+        ),
+
+
+        sum(
+
+            len(
+                traffic[
+                    d
+                ][
+                    "ambulances"
+                ]
+            )
+
+            for d in DIRECTIONS
+
+        ),
+
 
         current_green,
 
         selected,
 
         mode
+
     ])
 
 
     csv_file.flush()
+
+
+# ============================================================
+# STATUS
+# ============================================================
+
+def print_status(
+    traffic,
+    priorities,
+    selected,
+    mode
+):
+
+    now = (
+        traci.simulation.getTime()
+    )
+
+
+    print()
+    print("=" * 125)
+
+
+    print(
+
+        f"TIME={now:6.1f}s | "
+
+        f"GREEN={current_green:<6} | "
+
+        f"NEXT={selected:<6} | "
+
+        f"MODE={mode}"
+
+    )
+
+
+    print("-" * 125)
+
+
+    for direction in DIRECTIONS:
+
+        data = traffic[
+            direction
+        ]
+
+
+        print(
+
+            f"{direction:<6} | "
+
+            f"vehicles="
+            f"{data['vehicles']:<3} | "
+
+            f"queue="
+            f"{data['queue']:<3} | "
+
+            f"wait="
+            f"{data['waiting']:7.1f}s | "
+
+            f"speed="
+            f"{data['speed']:5.2f} | "
+
+            f"starvation="
+            f"{get_starvation(direction, now):6.1f} | "
+
+            f"priority="
+            f"{priorities[direction]:7.1f} | "
+
+            f"ambulance="
+            f"{len(data['ambulances'])}"
+
+        )
+
+
+    print("-" * 125)
+
+
+    if mode == "EMERGENCY":
+
+        print(
+            f"🚨 EMERGENCY PRIORITY -> {selected}"
+        )
+
+    else:
+
+        print(
+            f"🧠 NORMAL PRIORITY -> {selected}"
+        )
+
+
+    print("=" * 125)
 
 
 # ============================================================
@@ -1171,35 +1826,62 @@ def main():
     print("=" * 100)
 
     print(
-        "🚦 SMART TRAFFIC MANAGEMENT SYSTEM"
+        "🚦 INTELLI-TRAFFIC"
+    )
+
+    print(
+        "Adaptive + Predictive + Emergency + Fairness"
     )
 
     print("=" * 100)
 
     print(
-        "Adaptive + Emergency-Aware + Fairness-Based"
+        f"SUMO CONFIG : {SUMO_CONFIG}"
+    )
+
+    print(
+        f"TLS ID      : {TLS_ID}"
+    )
+
+    print(
+        f"RESULTS     : {RESULTS_FILE}"
     )
 
     print()
 
     print(
-        f"Traffic Light : {TLS_ID}"
+        "TRANSITION LOGIC:"
     )
 
     print(
-        f"Simulation    : {SIMULATION_END}s"
+        "CURRENT GREEN + NEXT YELLOW"
     )
 
     print(
-        "Emergency Test: 4 ambulances at 300s"
+        "        ↓"
     )
 
-    print()
+    print(
+        "NEXT GREEN + ALL OTHERS RED"
+    )
+
+    print("=" * 100)
 
 
-    # ========================================================
-    # START SUMO
-    # ========================================================
+    if not os.path.exists(
+        SUMO_CONFIG
+    ):
+
+        print(
+            "ERROR: SUMO configuration not found:"
+        )
+
+        print(
+            SUMO_CONFIG
+        )
+
+        return
+
 
     sumo_cmd = [
 
@@ -1211,16 +1893,9 @@ def main():
         "--start",
 
         "--delay",
-        str(GUI_DELAY),
+        "100"
 
-        "--route-steps",
-        "0"
     ]
-
-
-    print(
-        "Starting SUMO..."
-    )
 
 
     try:
@@ -1231,7 +1906,6 @@ def main():
 
     except Exception as e:
 
-        print()
         print(
             "ERROR STARTING SUMO:"
         )
@@ -1248,182 +1922,123 @@ def main():
     )
 
 
-    # ========================================================
-    # CHECK ROUTES
-    # ========================================================
+    try:
 
-    route_ids = (
-        traci.route.getIDList()
-    )
-
-
-    print()
-    print(
-        "AVAILABLE ROUTES:"
-    )
-
-
-    for route in route_ids:
-
-        print(
-            f"  {route}"
+        tls_ids = (
+            traci.trafficlight
+            .getIDList()
         )
 
 
-    required_routes = [
+        if TLS_ID not in tls_ids:
 
-        "N_S",
-        "S_N",
-        "E_W",
-        "W_E",
+            raise RuntimeError(
 
-        "N_E",
-        "N_W",
+                f"TLS '{TLS_ID}' not found. "
+                f"Available TLS: {tls_ids}"
 
-        "S_E",
-        "S_W",
-
-        "E_N",
-        "E_S",
-
-        "W_N",
-        "W_S"
-
-    ]
-
-
-    for route in required_routes:
-
-        if route not in route_ids:
-
-            print()
-            print(
-                f"ERROR: Missing route: {route}"
             )
 
-            traci.close()
 
-            return
+        # ====================================================
+        # BUILD N/S/E/W MAP
+        # ====================================================
 
-
-    # ========================================================
-    # CHECK AMBULANCE TYPE
-    # ========================================================
-
-    vehicle_types = (
-        traci.vehicletype.getIDList()
-    )
+        build_tls_map()
 
 
-    print()
-    print(
-        "AVAILABLE VEHICLE TYPES:"
-    )
+        # ====================================================
+        # CSV
+        # ====================================================
+
+        open_results()
 
 
-    for vehicle_type in vehicle_types:
+        # ====================================================
+        # INITIAL GREEN
+        # ====================================================
 
-        print(
-            f"  {vehicle_type}"
+        current_green = "NORTH"
+
+
+        set_green(
+            current_green
         )
 
 
-    if "ambulance" not in vehicle_types:
+        green_started_at = (
+            traci.simulation.getTime()
+        )
+
+
+        last_served[
+            current_green
+        ] = (
+            green_started_at
+        )
+
 
         print()
         print(
-            "ERROR: ambulance vehicle type missing."
+            "INITIAL SIGNAL"
         )
 
-        traci.close()
+        print(
+            "🟢 NORTH = GREEN"
+        )
 
-        return
+        print(
+            "🔴 SOUTH = RED"
+        )
 
+        print(
+            "🔴 EAST  = RED"
+        )
 
-    # ========================================================
-    # INITIAL SIGNAL
-    # ========================================================
-
-    current_green = "NORTH"
-
-
-    set_green(
-        current_green
-    )
-
-
-    now = (
-        traci.simulation.getTime()
-    )
+        print(
+            "🔴 WEST  = RED"
+        )
 
 
-    green_started_at = now
+        last_decision = (
+            -DECISION_INTERVAL
+        )
 
 
-    last_served[
-        current_green
-    ] = now
-
-
-    print()
-    print(
-        "INITIAL SIGNAL"
-    )
-
-    print(
-        "🟢 NORTH = GREEN"
-    )
-
-    print(
-        "🔴 SOUTH = RED"
-    )
-
-    print(
-        "🔴 EAST  = RED"
-    )
-
-    print(
-        "🔴 WEST  = RED"
-    )
-
-
-    # ========================================================
-    # MAIN LOOP
-    # ========================================================
-
-    last_decision = -DECISION_INTERVAL
-
-
-    try:
+        # ====================================================
+        # MAIN LOOP
+        # ====================================================
 
         while (
-            traci.simulation.getTime()
-            <
-            SIMULATION_END
-        ):
 
-            # =================================================
-            # STEP SIMULATION
-            # =================================================
+            traci.simulation
+            .getTime()
+
+            <
+
+            SIMULATION_END
+
+        ):
 
             traci.simulationStep()
 
 
             now = (
-                traci.simulation.getTime()
+                traci.simulation
+                .getTime()
             )
 
 
-            # =================================================
-            # DECISION INTERVAL
-            # =================================================
-
             if (
+
                 now
                 -
                 last_decision
+
                 <
+
                 DECISION_INTERVAL
+
             ):
 
                 continue
@@ -1433,7 +2048,7 @@ def main():
 
 
             # =================================================
-            # COLLECT TRAFFIC
+            # TRAFFIC DATA
             # =================================================
 
             traffic = (
@@ -1441,8 +2056,28 @@ def main():
             )
 
 
+            update_history(
+                traffic
+            )
+
+
             # =================================================
-            # EMERGENCY
+            # PRIORITY
+            # =================================================
+
+            priorities = (
+                calculate_priorities(
+
+                    traffic,
+
+                    now
+
+                )
+            )
+
+
+            # =================================================
+            # AMBULANCE
             # =================================================
 
             emergency_direction = (
@@ -1453,43 +2088,43 @@ def main():
 
 
             # =================================================
-            # NORMAL PRIORITY
+            # SELECT DIRECTION
             # =================================================
 
-            (
-                normal_direction,
-                priorities
-            ) = (
-                select_normal_direction(
-                    traffic,
-                    now
-                )
-            )
+            if (
+                emergency_direction
+                is not None
+            ):
 
-
-            # =================================================
-            # FINAL SELECTION
-            # =================================================
-
-            if emergency_direction:
-
-                selected_direction = (
+                selected = (
                     emergency_direction
                 )
 
-                mode = "EMERGENCY"
+                mode = (
+                    "EMERGENCY"
+                )
 
             else:
 
-                selected_direction = (
-                    normal_direction
+                selected = (
+                    select_normal_direction(
+
+                        traffic,
+
+                        priorities,
+
+                        current_green
+
+                    )
                 )
 
-                mode = "NORMAL"
+                mode = (
+                    "NORMAL"
+                )
 
 
             # =================================================
-            # PRINT
+            # STATUS
             # =================================================
 
             print_status(
@@ -1498,9 +2133,10 @@ def main():
 
                 priorities,
 
-                emergency_direction,
+                selected,
 
-                selected_direction
+                mode
+
             )
 
 
@@ -1508,21 +2144,18 @@ def main():
             # CSV
             # =================================================
 
-            write_csv(
+            write_results(
 
                 traffic,
 
                 priorities,
 
-                selected_direction,
+                selected,
 
                 mode
+
             )
 
-
-            # =================================================
-            # CURRENT GREEN DURATION
-            # =================================================
 
             green_duration = (
 
@@ -1534,63 +2167,84 @@ def main():
 
 
             # =================================================
-            # EMERGENCY SWITCH
+            # EMERGENCY
             # =================================================
 
             if (
-
-                emergency_direction is not None
-
-                and
-
-                emergency_direction != current_green
-
+                emergency_direction
+                is not None
             ):
 
-                print()
-                print(
-                    "🚨 EMERGENCY SIGNAL REQUEST"
-                )
+                # ---------------------------------------------
+                # Ambulance is already on green.
+                # Extend current green.
+                # ---------------------------------------------
 
-                print(
-                    f"Current    : {current_green}"
-                )
-
-                print(
-                    f"Emergency  : {emergency_direction}"
-                )
-
-
-                switch_direction(
-
-                    current_green,
-
+                if (
                     emergency_direction
+                    ==
+                    current_green
+                ):
 
-                )
+                    if (
+                        green_duration
+                        <
+                        EMERGENCY_MAX_GREEN
+                    ):
+
+                        print(
+                            "🚑 Ambulance detected "
+                            f"on {current_green} "
+                            "→ GREEN EXTENDED"
+                        )
+
+                        continue
 
 
-                continue
+                # ---------------------------------------------
+                # Ambulance is waiting on another direction.
+                # ---------------------------------------------
+
+                elif (
+                    green_duration
+                    >=
+                    MIN_GREEN
+                ):
+
+                    print()
+                    print(
+                        "🚨 EMERGENCY REQUEST"
+                    )
+
+                    print(
+                        f"Current : {current_green}"
+                    )
+
+                    print(
+                        f"Ambulance : "
+                        f"{emergency_direction}"
+                    )
+
+
+                    switch_direction(
+
+                        current_green,
+
+                        emergency_direction,
+
+                        emergency=True
+
+                    )
+
+
+                    continue
 
 
             # =================================================
-            # NO DIRECTION
+            # NORMAL TRAFFIC
             # =================================================
 
-            if selected_direction is None:
-
-                continue
-
-
-            # =================================================
-            # SAME DIRECTION
-            # =================================================
-
-            if (
-                selected_direction
-                ==
-                current_green
-            ):
+            if selected is None:
 
                 continue
 
@@ -1599,29 +2253,121 @@ def main():
             # MINIMUM GREEN
             # =================================================
 
-            if green_duration < MIN_GREEN:
+            if (
+                green_duration
+                <
+                MIN_GREEN
+            ):
 
                 continue
 
 
             # =================================================
             # MAXIMUM GREEN
+            #
+            # FORCE ANOTHER ACTIVE DIRECTION
+            # TO PREVENT STARVATION.
             # =================================================
 
-            if green_duration >= MAX_GREEN:
+            if (
+                green_duration
+                >=
+                MAX_GREEN
+            ):
 
-                print()
-                print(
-                    "⏱ MAX GREEN REACHED"
-                )
+                other_directions = [
 
-                switch_direction(
+                    direction
 
-                    current_green,
+                    for direction
+                    in DIRECTIONS
 
-                    selected_direction
+                    if (
+                        direction
+                        !=
+                        current_green
+                    )
 
-                )
+                    and (
+
+                        traffic[
+                            direction
+                        ][
+                            "vehicles"
+                        ]
+
+                        +
+
+                        traffic[
+                            direction
+                        ][
+                            "queue"
+                        ]
+
+                        +
+
+                        len(
+                            traffic[
+                                direction
+                            ][
+                                "ambulances"
+                            ]
+                        )
+
+                    ) > 0
+
+                ]
+
+
+                if other_directions:
+
+                    forced_next = max(
+
+                        other_directions,
+
+                        key=lambda d:
+                            priorities[d]
+
+                    )
+
+
+                    print()
+                    print(
+                        "⏱ MAX GREEN REACHED"
+                    )
+
+                    print(
+                        f"NEXT = {forced_next}"
+                    )
+
+
+                    switch_direction(
+
+                        current_green,
+
+                        forced_next,
+
+                        emergency=False
+
+                    )
+
+
+                    continue
+
+
+                # No other traffic.
+                continue
+
+
+            # =================================================
+            # CURRENT DIRECTION
+            # =================================================
+
+            if (
+                selected
+                ==
+                current_green
+            ):
 
                 continue
 
@@ -1631,19 +2377,25 @@ def main():
             # =================================================
 
             current_priority = (
-                priorities[current_green]
+                priorities[
+                    current_green
+                ]
             )
 
 
             selected_priority = (
-                priorities[selected_direction]
+                priorities[
+                    selected
+                ]
             )
 
 
             if (
 
                 selected_priority
-                >
+
+                >=
+
                 current_priority
                 *
                 SIGNIFICANT_PRIORITY_FACTOR
@@ -1652,24 +2404,16 @@ def main():
 
                 print()
                 print(
-                    "🔄 HIGHER TRAFFIC PRIORITY"
+                    "🧠 HIGHER PRIORITY DETECTED"
                 )
 
                 print(
-                    f"Current : {current_green}"
-                )
-
-                print(
-                    f"Next    : {selected_direction}"
-                )
-
-                print(
-                    f"Current Priority : "
+                    f"{current_green} = "
                     f"{current_priority:.1f}"
                 )
 
                 print(
-                    f"Next Priority    : "
+                    f"{selected} = "
                     f"{selected_priority:.1f}"
                 )
 
@@ -1678,36 +2422,65 @@ def main():
 
                     current_green,
 
-                    selected_direction
+                    selected,
+
+                    emergency=False
 
                 )
+
+
+                continue
+
+
+        print()
+        print("=" * 100)
+
+        print(
+            "SIMULATION FINISHED"
+        )
+
+        print(
+            f"Results saved to:"
+        )
+
+        print(
+            RESULTS_FILE
+        )
+
+        print("=" * 100)
 
 
     except KeyboardInterrupt:
 
         print()
         print(
-            "Controller stopped by user."
+            "Controller stopped."
         )
 
 
     except Exception as e:
 
         print()
+        print("=" * 100)
+
         print(
-            "CONTROLLER ERROR:"
+            "CONTROLLER ERROR"
         )
 
         print(
             repr(e)
         )
 
+        print("=" * 100)
+
 
     finally:
 
         try:
 
-            csv_file.close()
+            if csv_file:
+
+                csv_file.close()
 
         except Exception:
 
@@ -1724,17 +2497,9 @@ def main():
 
 
         print()
-        print("=" * 100)
-
         print(
             "SUMO CLOSED"
         )
-
-        print(
-            f"Results: {RESULTS_FILE}"
-        )
-
-        print("=" * 100)
 
 
 # ============================================================

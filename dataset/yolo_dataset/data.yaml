@@ -1,0 +1,10 @@
+path: C:/Users/ADMIN/Downloads/SmartTraffic-SIH-main (1)/SmartTraffic-SIH-main/dataset/yolo_dataset
+train: images
+val: images
+
+names:
+  0: car
+  1: motorcycle
+  2: bus
+  3: truck
+  4: ambulance
